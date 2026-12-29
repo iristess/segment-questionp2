@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>חלק א: האזנה</title><link rel="stylesheet" href="style.css"></head>
+<body><main id="app"></main>
+<script src="config.js"></script><script src="stories.js"></script><script src="common.js"></script>
+<script>
+let P = null;            // הנתונים של המפגש
+let running = false;
+// עם ?id=P01 בכתובת המשתתף עושה את החלק לבד מהבית. בלי זה נפתח המסך לנסיינית
+const urlID = cleanID(new URLSearchParams(location.search).get("id"));
+const HOME = /\d/.test(urlID);
+addEventListener("beforeunload", (e) => { if (running) e.preventDefault(); });
+
+const save = () => store.set("s1", P);
+const add = (row) => { P.rows.push({ participant: P.id, ...row, clock: new Date().toISOString() }); save(); };
+const fileName = (p) => `S1_${p.id}_${p.stamp}.csv`;
+
+// פתיחה למי שנכנס מהקישור האישי. ההקלטה יורדת במלואה מראש, כדי שלא תיתקע באמצע
+async function homeStart() {
+  const old = store.get("s1");
+  if (old?.id === urlID && old.done) return homeThanks();
+  const mine = old?.id === urlID ? old : null;
+  if (mine?.rows.some((r) => r.event === "done")) { P = mine; return homeFinish(fileName(P), toCSV(P.rows)); }
+  const next = button("המשך", () => {
+    P = { id: urlID, stories: assignStories(urlID), rows: [], stamp: Date.now().toString(36), done: false };
+    // מי שסגר באמצע מתחיל מההתחלה. רושמים שזה קרה ועד איפה כבר שמע
+    if (mine) {
+      P.rows = mine.rows.filter((r) => r.event === "restart");
+      add({ event: "restart", value: Math.max(0, ...mine.rows.filter((r) => r.story_order > 0).map((r) => +r.t_sec || 0)) });
+    }
+    running = true; save();
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    consent();
+  });
+  next.disabled = true;
+  const status = el("p", { class: "soft" }, "טוען את ההקלטה...");
+  show(page("ברוכים הבאים", ["החלק הזה אורך בערך עשר דקות. צריך:"],
+    el("ul", {}, el("li", {}, "מחשב עם מקלדת. בטלפון זה לא יעבוד"), el("li", {}, "אוזניות"), el("li", {}, "מקום שקט, בלי הפרעות ועם הטלפון בצד")),
+    el("p", {}, "כדאי להתחיל רק כשאפשר לסיים ברצף."), status, next));
+  try {
+    for (const id of assignStories(urlID)) {
+      const s = storyById(id);
+      if (s.audio.startsWith("blob:")) continue;
+      const r = await fetch(s.audio);
+      if (!r.ok) throw 0;
+      s.audio = URL.createObjectURL(await r.blob());
+    }
+    status.textContent = "ההקלטה מוכנה.";
+    next.disabled = false;
+  } catch (e) { status.textContent = "ההקלטה לא נטענה. רעננו את הדף, ואם זה חוזר, כתבו לנו."; }
+}
+const homeThanks = () => show(page("תודה רבה!", ["סיימתם את החלק הראשון, והנתונים נשמרו.", "בעוד שבוע נשלח לכם קישור לחלק השני. עד אז, נשמח אם לא תדברו על הסיפור עם אנשים אחרים שמשתתפים במחקר."]));
+async function homeFinish(name, csv) {
+  show(page("שומר את הנתונים...", ["נא לא לסגור את הדף."]));
+  if (await pipeSave(name, csv)) { P.done = true; save(); return homeThanks(); }
+  show(page("עוד צעד אחד", ["הנתונים לא נשלחו אוטומטית. נסו שוב, ואם זה לא עוזר, הורידו את הקובץ ושלחו אותו אלינו."],
+    button("ניסיון נוסף", () => homeFinish(name, csv)), button("הורדת הקובץ", () => download(name, csv), "alt")));
+}
+
+// מסך לנסיינית
+function setup() {
+  running = false;
+  const old = store.get("s1");
+  const id = el("input", { type: "text", class: "ltr", placeholder: "P01", id: "pid" });
+  const info = el("p", { class: "soft" }), missing = el("div");
+  const go = button("התחלה", () => {
+    const pid = cleanID(id.value);
+    P = { id: pid, stories: assignStories(pid), rows: [], stamp: Date.now().toString(36), done: false };
+    running = true; save();
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    consent();
+  });
+  go.disabled = true;
+  id.addEventListener("input", () => {
+    const pid = cleanID(id.value);
+    const valid = /\d/.test(pid);
+    go.disabled = true;
+    info.textContent = valid ? "סיפורים לפי הסדר: " + assignStories(pid).map((s) => storyById(s).title).join(", ") : "";
+    missing.replaceChildren();
+    if (valid) checkAudio(pid);
+  });
+  // בלי הקלטה אי אפשר להתחיל. אפשר לבחור אותה מהמחשב, וזה נשמר עד שסוגרים את הדף
+  async function checkAudio(pid) {
+    const bad = [];
+    for (const s of assignStories(pid)) if (!(await audioOK(storyById(s).audio))) bad.push(storyById(s));
+    if (cleanID(id.value) !== pid) return;
+    go.disabled = bad.length > 0;
+    missing.replaceChildren(...bad.map((s) => {
+      const f = el("input", { type: "file", id: "audio-" + s.id, accept: "audio/*" });
+      f.addEventListener("change", () => { if (f.files[0]) { s.audio = URL.createObjectURL(f.files[0]); checkAudio(pid); } });
+      return el("div", { class: "note" }, el("label", {}, `ההקלטה של "${s.title}" לא נמצאה. בחרו אותה מהמחשב: `, f));
+    }));
+  }
+  show(
+    old && old.rows.length && !old.done && el("section", { class: "card" }, el("h2", {}, "נשאר מפגש שלא הסתיים: " + old.id),
+      el("p", {}, "כנראה הדף נסגר באמצע. אפשר להוריד את מה שנשמר."),
+      button("הורדת הנתונים", () => download(fileName(old), toCSV(old.rows)), "alt"),
+      button("מחיקה", () => { store.del("s1"); setup(); }, "alt")),
+    page("מסך לנסיינית", [], el("label", {}, "מספר משתתף (חייב לכלול ספרה)", id), info, missing, go));
+}
+
+function consent() {
+  const ok = el("input", { type: "checkbox" });
+  const next = button("המשך", soundCheck);
+  next.disabled = true;
+  ok.addEventListener("change", () => (next.disabled = !ok.checked));
+  show(page("הסכמה להשתתפות", CONFIG.consent, el("label", { class: "check" }, ok, "קראתי, ואני מסכים או מסכימה להשתתף"), next));
+}
+
+function soundCheck() {
+  add({ event: "consent" });
+  const a = new Audio(CONFIG.practiceAudio);
+  const next = button("העוצמה נוחה, אפשר להמשיך", () => { a.pause(); instructions(); });
+  next.disabled = true;
+  show(page("בדיקת אוזניות", ["שימו את האוזניות, הפעילו את הצליל, וכוונו את העוצמה במחשב עד שנוח לשמוע."],
+    button("השמעה", () => { a.currentTime = 0; a.play().then(() => (next.disabled = false)).catch(() => audioError(CONFIG.practiceAudio)); }, "alt"), next));
+}
+
+function instructions() {
+  show(page("הוראות", CONFIG.instructions, el("p", {}, "נתחיל בתרגול קצר."), button("לתרגול", practice)));
+}
+
+async function practice() {
+  const n = await listen(CONFIG.practiceAudio, "practice", 0);
+  if (n === 0) show(page("לא נקלטה אף לחיצה", ["לחצו על מקש הרווח בכל פעם שאתם מרגישים שדבר אחד הסתיים ודבר חדש מתחיל. ננסה שוב."], button("תרגול חוזר", practice)));
+  else show(page("התרגול הסתיים", [HOME ? "הלחיצות נקלטו. אם משהו לא ברור, אפשר לתרגל שוב." : "הלחיצות נקלטו. אם משהו לא ברור, זה הזמן לשאול את הנסיינית.", "כשתתחילו, הסיפור יושמע ברצף עד הסוף, בלי הפסקה."],
+    button("תרגול נוסף", practice, "alt"), button("התחלת הסיפור", () => story(0))));
+}
+
+async function story(i) {
+  const s = storyById(P.stories[i]);
+  await listen(s.audio, s.id, i + 1);
+  if (CONFIG.askFamiliarity) await new Promise((done) => {
+    const ans = (v) => () => { add({ event: "familiar", story: s.id, story_order: i + 1, value: v }); done(); };
+    show(page("הכרתם את הסיפור הזה לפני היום?", [], el("div", { class: "options" }, button("לא", ans("no")), button("אולי, לא בטוח", ans("maybe")), button("כן", ans("yes")))));
+  });
+  if (i + 1 < P.stories.length) show(page("אפשר לקחת הפסקה קצרה", ["כשתהיו מוכנים, נעבור לסיפור הבא."], button("לסיפור הבא", () => story(i + 1))));
+  else finish();
+}
+
+function audioError(src) {
+  show(page("קובץ השמע לא נטען", [HOME ? "רעננו את הדף. אם זה חוזר, כתבו לנו." : "נא לקרוא לנסיינית."], el("p", {}, el("code", {}, src))));
+}
+
+// משמיע קובץ ורושם לחיצות רווח לפי הזמן בתוך הקובץ
+function listen(src, storyId, order) {
+  return new Promise((resolve) => {
+    const a = new Audio(src), dot = el("div", { class: "dot" });
+    let n = 0, ended = false, timer;
+    document.activeElement?.blur();
+    show(el("section", { class: "listen" }, el("div", { class: "fix" }, "+"), dot, el("p", { class: "soft" }, "רווח = אירוע חדש מתחיל")));
+    const key = (e) => {
+      if (e.code !== "Space") return;
+      e.preventDefault();
+      if (e.repeat || ended || a.currentTime === 0) return;
+      n++;
+      add({ event: "boundary", story: storyId, story_order: order, n, t_sec: a.currentTime.toFixed(3) });
+      if (CONFIG.showPressFeedback) { dot.classList.add("on"); clearTimeout(timer); timer = setTimeout(() => dot.classList.remove("on"), 120); }
+    };
+    // מעבר ללשונית או לתוכנה אחרת באמצע ההאזנה נרשם בנתונים
+    const left = () => document.hidden && add({ event: "left_page", story: storyId, story_order: order, t_sec: a.currentTime.toFixed(3) });
+    const stop = () => { ended = true; removeEventListener("keydown", key); document.removeEventListener("visibilitychange", left); };
+    addEventListener("keydown", key);
+    document.addEventListener("visibilitychange", left);
+    // כפתור על האוזניות יכול לעצור את השמע. ממשיכים ורושמים שזה קרה
+    a.addEventListener("pause", () => { if (!a.ended && !ended) { add({ event: "interrupted", story: storyId, story_order: order, t_sec: a.currentTime.toFixed(3) }); a.play().catch(() => {}); } });
+    a.addEventListener("error", () => { stop(); audioError(src); });
+    a.addEventListener("ended", () => { stop(); add({ event: "end", story: storyId, story_order: order, t_sec: a.duration.toFixed(3), value: n }); resolve(n); });
+    a.addEventListener("playing", () => add({ event: "start", story: storyId, story_order: order, t_sec: "0" }), { once: true });
+    a.play().catch(() => { if (!ended) { stop(); audioError(src); } });
+  });
+}
+
+async function finish() {
+  add({ event: "done" });
+  running = false;
+  const csv = toCSV(P.rows), name = fileName(P);
+  if (HOME) { document.exitFullscreen?.().catch(() => {}); return homeFinish(name, csv); }
+  download(name, csv);
+  document.exitFullscreen?.().catch(() => {});
+  const base = CONFIG.session2URL || new URL("session2.html", location.href).href;
+  const link = `${base}?id=${encodeURIComponent(P.id)}&s=${P.stories.map(encodeURIComponent).join(",")}`;
+  const due = new Date(Date.now() + 7 * 864e5).toLocaleDateString("he-IL", { weekday: "long", day: "numeric", month: "long" });
+  const status = el("p", { class: "soft" }, CONFIG.dataPipeID ? "שומר גם ל-Google Drive..." : "");
+  show(page("תודה רבה!", ["סיימנו להיום. אפשר לקרוא לנסיינית."],
+    el("div", { class: "cue" }, el("b", {}, "לנסיינית"),
+      el("p", {}, "הקובץ ", el("code", {}, name), " ירד למחשב. לוודא שהוא בתיקיית ההורדות לפני שממשיכים."),
+      el("p", {}, `לשלוח ב${due} את הקישור:`), el("p", {}, el("code", { id: "link" }, link)), status),
+    button("הורדה חוזרת", () => download(name, csv), "alt"),
+    button("הקובץ אצלי, למשתתף הבא", () => { P.done = true; save(); setup(); })));
+  if (CONFIG.dataPipeID) status.textContent = (await pipeSave(name, csv)) ? "נשמר גם ל-Google Drive." : "השמירה ל-Google Drive נכשלה. הקובץ שירד הוא העותק היחיד.";
+}
+HOME ? homeStart() : setup();
+</script></body></html>

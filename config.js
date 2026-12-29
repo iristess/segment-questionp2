@@ -16,7 +16,7 @@ window.CONFIG = {
   askFamiliarity: true,
 
   // קובץ לתרגול הלחיצות. קטע קצר, לא מהסיפורים עצמם
-  practiceAudio: "audio/practice.mp3",
+  practiceAudio: "practice.mp3",
 
   // טקסט זמני. להחליף בנוסח שאושר בוועדת האתיקה
   consent: [

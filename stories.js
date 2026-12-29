@@ -3,7 +3,7 @@ window.STORIES = [
   {
     "id": "fairhill",
     "title": "ההצעה ביער",
-    "audio": "audio/fairhill.mp3",
+    "audio": "fairhill.mp3",
     "questions": [
       {
         "id": "q1",

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>שאלון על הסיפור</title><link rel="stylesheet" href="style.css"></head>
+<body><main id="app"></main>
+<script src="config.js"></script><script src="stories.js"></script><script src="common.js"></script>
+<script>
+const url = new URLSearchParams(location.search);
+let S, key;
+
+function begin() {
+  const id = cleanID(url.get("id"));
+  if (id) return load(id);
+  const box = el("input", { type: "text", class: "ltr", id: "pid" });
+  show(page("ברוכים השבים", ["הקלידו את מספר המשתתף שקיבלתם מאיתנו."], el("label", {}, "מספר משתתף", box),
+    button("המשך", () => /\d/.test(cleanID(box.value)) && load(cleanID(box.value)))));
+}
+
+// ההתקדמות נשמרת בדפדפן, כך שאפשר לסגור ולהמשיך מאותה שאלה, ואי אפשר לענות פעמיים
+function load(id) {
+  key = "s2b:" + id;
+  S = store.get(key);
+  if (S?.sent) return thanks();
+  if (S?.rows.length) return next();
+  const given = (url.get("s") || "").split(",").filter(storyById);
+  const stories = given.length ? given : assignStories(id);
+  S = { id, stamp: Date.now().toString(36), i: 0, rows: [], started: new Date().toISOString(),
+    // קודם כל שאלות הפרט ורק אחריהן שאלות ההקשר, כי הרמז בשאלת הקשר מגלה את תשובת הפרט
+    trials: ["D", "C"].flatMap((type) => stories.flatMap((s) => spread(storyById(s).questions).map((q) => ({
+      s, q: q.id, type, opts: shuffle([0, 1, 2, 3]) })))) };
+  show(page("שאלון על הסיפור ששמעתם", [
+    `בשאלון ${S.trials.length} שאלות קצרות.`,
+    "ענו מהזיכרון, לפי מה שנראה לכם נכון. אם אתם לא בטוחים, בחרו את התשובה הכי סבירה בעיניכם.",
+    "אי אפשר לחזור אחורה, ולכן כדאי לענות ברצף ובמקום שקט."], button("התחלה", next)));
+}
+
+function next() {
+  store.set(key, S);
+  if (S.i >= S.trials.length) return finish();
+  const tr = S.trials[S.i], st = storyById(tr.s), q = st.questions.find((x) => x.id === tr.q);
+  const type = tr.type;
+  if (type === "C" && !S.mid) {
+    S.mid = true;
+    return show(page("עברתם לחלק השני של השאלון", ["עכשיו בכל שאלה יופיע משהו שקרה בסיפור. בחרו מה קרה אחריו, והכי קרוב אליו בזמן."], button("המשך", next)));
+  }
+  const src = type === "D" ? q.detail : q.chunk;
+  const opts = [src.correct, ...src.wrong];
+  const t0 = performance.now();
+  let picked = null;
+  const send = button("אישור", submit);
+  send.disabled = true;
+  const btns = tr.opts.map((o) => button(opts[o], (e) => {
+    picked = o; send.disabled = false;
+    btns.forEach((b) => { b.classList.toggle("sel", b === e.currentTarget); b.setAttribute("aria-pressed", b === e.currentTarget); });
+  }));
+
+  function submit() {
+    const rt = Math.round(performance.now() - t0);
+    S.rows.push({ participant: S.id, story: tr.s, question: tr.q, type, q_order: S.i + 1,
+      correct: picked === 0 ? 1 : 0, chosen: opts[picked], position: tr.opts.indexOf(picked) + 1, rt_ms: rt,
+      t_detail: q.t_detail, t_target: q.t_target, clock: new Date().toISOString() });
+    S.i++;
+    next();                                   // בלי משוב, בשני סוגי השאלות
+  }
+
+  show(el("section", { class: "card" },
+    el("div", { class: "bar" }, el("i", { style: `width:${(100 * S.i) / S.trials.length}%` })),
+    S.trials.some((x) => x.s !== tr.s) && el("p", { class: "soft" }, "על הסיפור: " + st.title),
+    type === "C" && el("div", { class: "cue" }, el("b", {}, "זה קרה בסיפור:"), q.detail.correct),
+    el("h2", {}, (type === "D" ? q.detail.question : q.chunk.question) || (type === "D" ? Q_DETAIL : Q_CHUNK)),
+    el("div", { class: "options" }, btns), send));
+}
+
+async function finish() {
+  const name = `S2_${S.id}_${S.stamp}.csv`, csv = toCSV(S.rows);
+  show(page("שומר את התשובות...", ["נא לא לסגור את הדף."]));
+  if (await pipeSave(name, csv)) { S.sent = true; store.set(key, S); return thanks(); }
+  show(page("עוד צעד אחד", ["התשובות לא נשלחו אוטומטית. הורידו את הקובץ ושלחו אותו אלינו בהודעה."],
+    button("הורדת הקובץ", () => download(name, csv)), CONFIG.dataPipeID && button("ניסיון שליחה נוסף", finish, "alt")));
+}
+const thanks = () => show(page("תודה רבה!", ["התשובות נשמרו. אפשר לסגור את הדף."]));
+begin();
+</script></body></html>
